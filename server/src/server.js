@@ -14,11 +14,30 @@ import interviewRoutes from './routes/interviewRoutes.js';
 
 const app = express();
 
+app.set('trust proxy', 1);
+
 app.use(helmet());
+
+// Configure allowed frontend origins
+const allowedOrigins = [
+  process.env.CLIENT_URL?.trim().replace(/\/+$/, ''),
+  'http://localhost:5173'
+].filter(Boolean);
+
+console.log('Allowed CORS origins:', allowedOrigins);
 
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173'
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      console.error('Blocked CORS origin:', origin);
+      return callback(new Error('Not allowed by CORS'));
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
   })
 );
 
@@ -29,7 +48,9 @@ app.use(
   '/api',
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 200
+    max: 200,
+    standardHeaders: true,
+    legacyHeaders: false
   })
 );
 
