@@ -1,4 +1,3 @@
- cat > .github/workflows/ci.yml <<'EOF'
 name: VoxHire CI Pipeline
 
 on:
@@ -61,4 +60,3 @@ jobs:
       - name: Check JavaScript syntax
         working-directory: server
         run: find src -type f -name "*.js" -exec node --check {} \;
-EOF
