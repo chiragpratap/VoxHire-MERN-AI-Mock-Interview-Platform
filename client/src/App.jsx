@@ -1,44 +1,87 @@
- import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
-import Protected from './components/Protected';
-import Dashboard from './pages/Dashboard';
-import Auth from './pages/Auth';
-import Interview from './pages/Interview';
-import Report from './pages/Report';
+
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+} from "react-router-dom";
+
+import { Show, RedirectToSignIn } from "@clerk/react";
+
+import Dashboard from "./pages/Dashboard";
+import Interview from "./pages/Interview";
+import Report from "./pages/Report";
+
+import { SignIn, SignUp } from "@clerk/react";
+
+// Protect routes using Clerk authentication
+function ProtectedRoute({ children }) {
+  return (
+    <>
+      <Show when="signed-in">{children}</Show>
+
+      <Show when="signed-out">
+        <RedirectToSignIn />
+      </Show>
+    </>
+  );
+}
 
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <Routes>
-          <Route
-            path="/"
-            element={<Protected><Dashboard /></Protected>}
-          />
+      <Routes>
+        {/* Dashboard */}
+        <Route
+          path="/"
+          element={
+            <ProtectedRoute>
+              <Dashboard />
+            </ProtectedRoute>
+          }
+        />
 
-          <Route
-            path="/login"
-            element={<Auth mode="login" />}
-          />
+        {/* Clerk Login */}
+         <Route
+  path="/sign-in/*"
+  element={
+    <div className="clerk-auth-page">
+      <SignIn routing="path" path="/sign-in" />
+    </div>
+  }
+/>
 
-          <Route
-            path="/signup"
-            element={<Auth mode="signup" />}
-          />
+<Route
+  path="/sign-up/*"
+  element={
+    <div className="clerk-auth-page">
+      <SignUp routing="path" path="/sign-up" />
+    </div>
+  }
+/>
 
-          <Route
-            path="/interview/:id"
-            element={<Protected><Interview /></Protected>}
-          />
+        {/* Interview */}
+        <Route
+          path="/interview/:id"
+          element={
+            <ProtectedRoute>
+              <Interview />
+            </ProtectedRoute>
+          }
+        />
 
-          <Route
-            path="/report/:id"
-            element={<Protected><Report /></Protected>}
-          />
+        {/* Report */}
+        <Route
+          path="/report/:id"
+          element={
+            <ProtectedRoute>
+              <Report />
+            </ProtectedRoute>
+          }
+        />
 
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </AuthProvider>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </BrowserRouter>
   );
 }

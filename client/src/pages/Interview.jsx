@@ -31,7 +31,10 @@ export default function Interview() {
   const [remainingTime, setRemainingTime] = useState(null);
 
   const recognition = useRef(null);
-  const questionStarted = useRef(Date.now());
+const shouldListen = useRef(false);
+const requestingMic = useRef(false);
+
+const questionStarted = useRef(Date.now());
   const finalText = useRef('');
   const completing = useRef(false);
 
@@ -110,12 +113,21 @@ export default function Interview() {
   }, [remainingTime, data?.status]);
 
   // CLEANUP
-  useEffect(() => {
-    return () => {
-      window.speechSynthesis?.cancel();
+useEffect(() => {
+  return () => {
+    shouldListen.current = false;
+
+    window.speechSynthesis?.cancel();
+
+    try {
       recognition.current?.stop();
-    };
-  }, []);
+    } catch (error) {
+      console.warn('Speech recognition cleanup:', error);
+    }
+
+    recognition.current = null;
+  };
+}, []);
 
   // SPEAK QUESTION
   function speak(text) {
@@ -152,7 +164,9 @@ export default function Interview() {
   }, [index, data?._id]);
 
   // START SPEECH RECOGNITION
-  function startListening() {
+  async function startListening() {
+    if (requestingMic.current || shouldListen.current) return;
+
     setError('');
 
     if (remainingTime <= 0) return;
@@ -163,59 +177,154 @@ export default function Interview() {
 
     if (!SpeechRecognition) {
       setError(
-        'Speech recognition is not supported. Use Chrome or Edge, or type your answer.'
+        'Speech recognition is not supported. Please use Chrome or Edge, or type your answer.'
       );
       return;
     }
 
-    const r = new SpeechRecognition();
-
-    recognition.current = r;
-
-    r.lang = 'en-US';
-    r.continuous = true;
-    r.interimResults = true;
-
-    r.onresult = e => {
-      let interim = '';
-      let finals = finalText.current;
-
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const text = e.results[i][0].transcript;
-
-        if (e.results[i].isFinal) {
-          finals += `${text} `;
-        } else {
-          interim += text;
-        }
-      }
-
-      finalText.current = finals;
-      setTranscript((finals + interim).trim());
-    };
-
-    r.onerror = e => {
-      setListening(false);
-
+    if (!navigator.mediaDevices?.getUserMedia) {
       setError(
-        e.error === 'not-allowed'
-          ? 'Microphone permission was denied.'
-          : `Speech recognition error: ${e.error}`
+        'Microphone access requires HTTPS or localhost. Please open the app in a secure context.'
       );
-    };
+      return;
+    }
 
-    r.onend = () => setListening(false);
+    requestingMic.current = true;
+    let permissionStream;
 
     try {
+      // Ask the browser for microphone permission before starting recognition.
+      permissionStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+      });
+
+      // Release this temporary stream; the SpeechRecognition API manages its own audio input.
+      permissionStream.getTracks().forEach(track => track.stop());
+      permissionStream = null;
+
+      const r = new SpeechRecognition();
+      recognition.current = r;
+
+      r.lang = 'en-US';
+      r.continuous = true;
+      r.interimResults = true;
+
+      shouldListen.current = true;
+
+      r.onstart = () => {
+        setListening(true);
+        setError('');
+      };
+
+      r.onresult = e => {
+        let interim = '';
+        let finals = finalText.current;
+
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const recognizedText = e.results[i][0].transcript;
+
+          if (e.results[i].isFinal) {
+            finals += `${recognizedText} `;
+          } else {
+            interim += recognizedText;
+          }
+        }
+
+        finalText.current = finals;
+        setTranscript((finals + interim).trim());
+      };
+
+      r.onerror = e => {
+        console.error('Speech recognition error:', e.error);
+
+        const messages = {
+          'not-allowed': 'Microphone permission was denied. Allow microphone access in your browser settings.',
+          'service-not-allowed': 'The browser blocked the speech recognition service.',
+          'audio-capture': 'No microphone was detected. Check your microphone connection.',
+          network: 'Speech recognition needs a working internet connection. Check your network and try again.',
+          'no-speech': 'No speech was detected. Please speak clearly and try again.',
+          aborted: 'Speech recognition was stopped.',
+        };
+
+        setError(
+          messages[e.error] || `Speech recognition error: ${e.error}`
+        );
+
+        // Permission, service, and device errors cannot be fixed by restarting.
+        if (
+          ['not-allowed', 'service-not-allowed', 'audio-capture', 'aborted'].includes(
+            e.error
+          )
+        ) {
+          shouldListen.current = false;
+          setListening(false);
+        }
+      };
+
+      r.onend = () => {
+        if (!shouldListen.current) {
+          setListening(false);
+
+          if (recognition.current === r) {
+            recognition.current = null;
+          }
+          return;
+        }
+
+        // Chrome may end a continuous recognition session automatically.
+        // Restart it after a short delay while the user still wants to listen.
+        window.setTimeout(() => {
+          if (!shouldListen.current || recognition.current !== r) return;
+
+          try {
+            r.start();
+          } catch (restartError) {
+            console.error('Speech recognition restart failed:', restartError);
+            shouldListen.current = false;
+            setListening(false);
+            setError('Speech recognition stopped unexpectedly. Please click Start speaking again.');
+            if (recognition.current === r) {
+              recognition.current = null;
+            }
+          }
+        }, 250);
+      };
+
       r.start();
-      setListening(true);
-    } catch {
-      setError('Could not start microphone. Please try again.');
+    } catch (error) {
+      console.error('Microphone access error:', error);
+
+      shouldListen.current = false;
+      setListening(false);
+
+      if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+        setError('Microphone permission was denied. Allow microphone access in your browser and macOS settings.');
+      } else if (error.name === 'NotFoundError') {
+        setError('No microphone was found. Connect or select a microphone and try again.');
+      } else if (error.name === 'NotReadableError') {
+        setError('Your microphone is busy or unavailable. Close other apps using it and try again.');
+      } else {
+        setError('Could not access the microphone. Check browser permissions and try again.');
+      }
+    } finally {
+      if (permissionStream) {
+        permissionStream.getTracks().forEach(track => track.stop());
+      }
+
+      requestingMic.current = false;
     }
   }
 
+  // STOP SPEECH RECOGNITION
   function stopListening() {
-    recognition.current?.stop();
+    shouldListen.current = false;
+
+    try {
+      recognition.current?.stop();
+    } catch (error) {
+      console.warn('Error stopping speech recognition:', error);
+    }
+
     setListening(false);
   }
 

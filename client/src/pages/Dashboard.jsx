@@ -9,11 +9,13 @@ import {
   Clock3
 } from 'lucide-react';
 
+import { useUser, useClerk } from '@clerk/react';
 import api from '../services/api';
-import { useAuth } from '../context/useAuth';
 
 export default function Dashboard() {
-  const { user, logout } = useAuth();
+  const { user, isLoaded } = useUser();
+  const { signOut } = useClerk();
+  const navigate = useNavigate();
 
   const [items, setItems] = useState([]);
   const [role, setRole] = useState('Software Engineer');
@@ -22,64 +24,134 @@ export default function Dashboard() {
   const [timeLimitMinutes, setTimeLimitMinutes] = useState(10);
 
   const [busy, setBusy] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [error, setError] = useState('');
 
-  const nav = useNavigate();
-
+  // Load interview history after Clerk authentication is ready
   useEffect(() => {
-    api.get('/interviews')
-      .then(r => setItems(r.data.interviews || []))
-      .catch(() => {});
-  }, []);
+    if (!isLoaded) return;
 
-  async function start() {
+    if (!user) {
+      setLoadingHistory(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function fetchInterviews() {
+      setLoadingHistory(true);
+      setError('');
+
+      try {
+        const response = await api.get('/interviews');
+
+        if (!cancelled) {
+          setItems(response.data.interviews || []);
+        }
+      } catch (err) {
+        console.error('Failed to load interviews:', err);
+
+        if (!cancelled) {
+          setError('Could not load interview history.');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingHistory(false);
+        }
+      }
+    }
+
+    fetchInterviews();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoaded, user?.id]);
+
+  // Sign out using Clerk
+  async function handleLogout() {
+    try {
+      await signOut({
+        redirectUrl: '/sign-in'
+      });
+    } catch (err) {
+      console.error('Logout failed:', err);
+      setError('Unable to sign out. Please try again.');
+    }
+  }
+
+  // Create a new interview
+  async function startInterview() {
     setBusy(true);
     setError('');
 
     try {
-      const r = await api.post('/interviews', {
+      const response = await api.post('/interviews', {
         role,
         level,
         questionLimit,
         timeLimitMinutes
       });
 
-      nav(`/interview/${r.data.interview._id}`);
-    } catch (e) {
+      const interviewId = response.data.interview?._id;
+
+      if (!interviewId) {
+        throw new Error('Interview ID was not returned by the server.');
+      }
+
+      navigate(`/interview/${interviewId}`);
+    } catch (err) {
+      console.error('Failed to start interview:', err);
+
       setError(
-        e.response?.data?.message || 'Could not start interview'
+        err.response?.data?.message ||
+        err.message ||
+        'Could not start interview.'
       );
     } finally {
       setBusy(false);
     }
   }
 
+  // Calculate dashboard statistics
   const completed = items.filter(
-    i => i.status === 'completed'
+    interview => interview.status === 'completed'
   );
 
-  const avg = completed.length
+  const averageScore = completed.length
     ? Math.round(
         completed.reduce(
-          (sum, i) => sum + (i.overallScore || 0),
+          (sum, interview) => sum + (interview.overallScore || 0),
           0
         ) / completed.length
       )
     : 0;
+
+  const displayName =
+    user?.fullName ||
+    user?.firstName ||
+    user?.primaryEmailAddress?.emailAddress ||
+    'User';
 
   return (
     <main className="shell">
 
       {/* Navbar */}
       <nav className="nav">
-        <Link className="brand" to="/">
-          vox<span>hire</span>.
-        </Link>
+        <div className="brand">
+          Vox<span>Hire</span>
+        </div>
 
         <div className="row">
-          <span className="muted small">{user?.name}</span>
+          <span className="muted small">
+            {isLoaded ? displayName : 'Loading...'}
+          </span>
 
-          <button className="btn ghost" onClick={logout}>
+          <button
+            className="btn ghost"
+            onClick={handleLogout}
+            disabled={!isLoaded}
+          >
             <LogOut size={15} />
             <span className="small">Sign out</span>
           </button>
@@ -108,10 +180,7 @@ export default function Dashboard() {
       </section>
 
       {/* Statistics */}
-      <section
-        className="grid"
-        style={{ marginBottom: 24 }}
-      >
+      <section className="grid" style={{ marginBottom: 24 }}>
         <div className="stat">
           <span className="muted small">
             Interviews completed
@@ -124,11 +193,8 @@ export default function Dashboard() {
             Average score
           </span>
           <strong>
-            {avg}
-            <span
-              className="muted"
-              style={{ fontSize: 15 }}
-            >
+            {averageScore}
+            <span className="muted" style={{ fontSize: 15 }}>
               /100
             </span>
           </strong>
@@ -166,7 +232,7 @@ export default function Dashboard() {
               size={14}
               style={{ verticalAlign: 'middle' }}
             />
-            Voice enabled
+            {' '}Voice enabled
           </div>
         </div>
 
@@ -186,7 +252,7 @@ export default function Dashboard() {
             <select
               className="field"
               value={role}
-              onChange={e => setRole(e.target.value)}
+              onChange={event => setRole(event.target.value)}
             >
               <option>Software Engineer</option>
               <option>Frontend Developer</option>
@@ -203,7 +269,7 @@ export default function Dashboard() {
             <select
               className="field"
               value={level}
-              onChange={e => setLevel(e.target.value)}
+              onChange={event => setLevel(event.target.value)}
             >
               <option value="Entry">Entry Level</option>
               <option value="Intermediate">Intermediate</option>
@@ -212,7 +278,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Question Count and Time Limit */}
+        {/* Question Count and Duration */}
         <div
           className="grid"
           style={{
@@ -228,8 +294,8 @@ export default function Dashboard() {
             <select
               className="field"
               value={questionLimit}
-              onChange={e =>
-                setQuestionLimit(Number(e.target.value))
+              onChange={event =>
+                setQuestionLimit(Number(event.target.value))
               }
             >
               <option value={3}>3 Questions</option>
@@ -246,8 +312,8 @@ export default function Dashboard() {
             <select
               className="field"
               value={timeLimitMinutes}
-              onChange={e =>
-                setTimeLimitMinutes(Number(e.target.value))
+              onChange={event =>
+                setTimeLimitMinutes(Number(event.target.value))
               }
             >
               <option value={5}>5 Minutes</option>
@@ -267,27 +333,29 @@ export default function Dashboard() {
             size={15}
             style={{ verticalAlign: 'middle' }}
           />
-          &nbsp;
+          {' '}
           {questionLimit} questions · {timeLimitMinutes} minutes
-          &nbsp;·&nbsp; {level} level
+          {' · '}
+          {level} level
         </div>
 
         {error && (
-          <div className="error">{error}</div>
+          <div className="error" role="alert">
+            {error}
+          </div>
         )}
 
+        {/* Start Interview */}
         <div
           className="row mobile-stack"
           style={{ marginTop: 22 }}
         >
           <button
             className="btn"
-            onClick={start}
-            disabled={busy}
+            onClick={startInterview}
+            disabled={busy || !isLoaded || !user}
           >
-            {busy
-              ? 'Preparing interview…'
-              : 'Start mock interview'}
+            {busy ? 'Preparing interview...' : 'Start mock interview'}
 
             <ArrowUpRight
               size={16}
@@ -317,16 +385,20 @@ export default function Dashboard() {
           <BrainCircuit color="#9ba8ff" />
         </div>
 
-        {items.length === 0 ? (
+        {loadingHistory ? (
+          <div className="panel muted">
+            Loading your interview history...
+          </div>
+        ) : items.length === 0 ? (
           <div className="panel muted">
             Your interview history will appear here
             after your first session.
           </div>
         ) : (
-          items.map(i => (
+          items.map(interview => (
             <Link
-              key={i._id}
-              to={`/report/${i._id}`}
+              key={interview._id}
+              to={`/report/${interview._id}`}
               className="answer-card"
               style={{
                 display: 'flex',
@@ -337,7 +409,7 @@ export default function Dashboard() {
               }}
             >
               <div>
-                <strong>{i.role}</strong>
+                <strong>{interview.role}</strong>
 
                 <div
                   className="muted small"
@@ -348,16 +420,16 @@ export default function Dashboard() {
                     style={{ verticalAlign: 'middle' }}
                   />
                   {' '}
-                  {new Date(i.createdAt).toLocaleDateString()}
+                  {new Date(interview.createdAt).toLocaleDateString()}
                   {' · '}
-                  {i.status}
+                  {interview.status}
                 </div>
               </div>
 
               <div className="row">
                 <strong>
-                  {i.status === 'completed'
-                    ? `${i.overallScore}/100`
+                  {interview.status === 'completed'
+                    ? `${interview.overallScore}/100`
                     : 'In progress'}
                 </strong>
 

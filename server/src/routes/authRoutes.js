@@ -1,18 +1,12 @@
  
 import { Router } from 'express';
 
-import {
-  register,
-  login,
-  me
-} from '../controllers/authController.js';
-
+import { me } from '../controllers/authController.js';
 import auth from '../middleware/auth.js';
 
 const router = Router();
 
-router.post('/register', register);
-router.post('/login', login);
+// Get the currently authenticated Clerk user
 router.get('/me', auth, me);
 
 export default router;
